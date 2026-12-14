@@ -7,7 +7,7 @@ export async function publicFiles(){
   await walk(dir);
  }
  for(const role of ['tig','lpd','lpdcat'])files.push(`skills/nekojishi-${role}/SKILL.md`);
- files.push('package.json','package-lock.json','cordis.patch.yml','install.ps1','.gitignore','.gitattributes','README.md','README.zh-TW.md','README.ja.md','LICENSE','THIRD_PARTY_NOTICES.md','HANDOFF.md','screenshots.json');
+ files.push('package.json','package-lock.json','cordis.patch.yml','install.ps1','install.sh','.gitignore','.gitattributes','README.md','README.en.md','README.zh-TW.md','README.ja.md','CHANGELOG.md','LICENSE','THIRD_PARTY_NOTICES.md','HANDOFF.md','screenshots.json');
  return files.sort();
 }
 if(process.argv[1]?.endsWith('release-check.mjs')){

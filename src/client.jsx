@@ -1,28 +1,61 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {DEFAULTS,CHARACTERS,MOODS,SCENES,sceneFor,normalizePreferences,moodFromFacts,geometry,roleForSelection} from './state.mjs';
+import {CHARACTERS,MOODS,SCENES,sceneFor,normalizePreferences,moodFromFacts,geometry,roleForSelection,buildCharacterRegistry,buildSceneList} from './state.mjs';
+import {LOCALE_LABELS,SUPPORTED_LOCALES,moodLabel,resolveLocale,translate} from './i18n.mjs';
 import {MusicPlayer} from './music.jsx';
 import resourcePack from './resource-pack.json';
+
 const gameResources=resourcePack.kind==='game';
 const ID='dsh-nekojishi-vn';
 const asset=name=>`/nekojishi-assets/${encodeURIComponent(name)}`;
+const spriteSrc=(entry,expression)=>entry?.custom?(entry[expression]??entry.normal):entry?.[expression]?asset(entry[expression]):'';
+const portraitSrc=(roleKey,entry,moodPortrait)=>entry?.custom?(entry.portrait??entry.normal):asset(`${roleKey}-portrait-${moodPortrait}.png`);
+const sceneSrc=scene=>scene?.url?scene.url:asset(scene.file);
 const currentSession=list=>Object.values(list?.byId??{}).find(item=>(item?.retainedBy?.mainView??0)>0)?.id;
 export const inject=['slots','layout','theme','sessions','uiSession','sidebarRight','uiWorkspace'];
 
+function readFileAsPayload(file){
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve({filename:file.name,data:String(reader.result??'')});
+    reader.onerror=()=>reject(new Error('Failed to read file: '+file.name));
+    reader.readAsDataURL(file);
+  });
+}
+
 function makeUI(){
   let saved;try{saved=JSON.parse(localStorage.getItem('dsh.nekojishi.preferences.v1')??'null');}catch{saved=null;}
-  let snapshot={preferences:normalizePreferences(saved),panel:null,notice:''};const listeners=new Set();
+  let customPacks=[];
+  let characters=buildCharacterRegistry(customPacks);
+  let scenes=buildSceneList(customPacks);
+  let snapshot={preferences:normalizePreferences(saved,{characters,extraScenes:scenes}),panel:null,notice:'',customPacks};
+  const listeners=new Set();
   const update=value=>{snapshot={...snapshot,...value};for(const listener of listeners)listener();};
-  return {getSnapshot:()=>snapshot,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);},
-    panel:panel=>update({panel,notice:''}),notice:notice=>update({notice}),
-    preferences:patch=>{const preferences=normalizePreferences({...snapshot.preferences,...patch});try{localStorage.setItem('dsh.nekojishi.preferences.v1',JSON.stringify(preferences));}catch(error){console.warn('Nekojishi preferences could not be saved',error);}update({preferences});}};
+  return {
+    getSnapshot:()=>snapshot,
+    subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);},
+    panel:panel=>update({panel,notice:''}),
+    notice:notice=>update({notice}),
+    setCustomPacks:packs=>{
+      customPacks=Array.isArray(packs)?packs:[];
+      characters=buildCharacterRegistry(customPacks);
+      scenes=buildSceneList(customPacks);
+      let persisted=saved;try{persisted=JSON.parse(localStorage.getItem('dsh.nekojishi.preferences.v1')??'null')??snapshot.preferences;}catch{}
+      const preferences=normalizePreferences({...snapshot.preferences,...persisted},{characters,extraScenes:scenes});
+      update({customPacks,preferences});
+    },
+    preferences:patch=>{
+      const preferences=normalizePreferences({...snapshot.preferences,...patch},{characters,extraScenes:scenes});
+      try{localStorage.setItem('dsh.nekojishi.preferences.v1',JSON.stringify(preferences));}catch(error){console.warn('Nekojishi preferences could not be saved',error);}
+      update({preferences});
+    },
+  };
 }
+
 /** Incremental event consumption: never walk the complete transcript per token. */
 function makeMood(ctx){
   let snapshot={id:undefined,mood:'idle'},binding,offBinding=[],lastEvent,latestTurnEnd,lastRevision;
   const listeners=new Set();
-  // DSH 0.2.2 keeps sessions.list/SessionBinding, but a renamed face must degrade to
-  // "no character state" instead of throwing out of every subscription callback.
   const release=()=>{for(const off of offBinding){try{off();}catch{}}offBinding=[];};
   const track=source=>{try{const off=source?.subscribe?.(publish);if(typeof off==='function')offBinding.push(off);}catch{}};
   const publish=()=>{
@@ -52,22 +85,112 @@ function GameButton({icon,label,onClick,disabled=false,...props}){
   return <button type="button" className="vn-game-button" aria-label={label} title={label} onClick={onClick} disabled={disabled} {...props}><img src={asset(`icon-${icon}-a.png`)} alt=""/><span className="vn-sr">{label}</span></button>;
 }
 
-function Appearance({preferences,onChange}){
-  const [search,setSearch]=useState('');const [group,setGroup]=useState('场景');
-  const scenes=SCENES.filter(scene=>(group==='全部'||scene.group===group)&&`${scene.label} ${scene.source}`.toLowerCase().includes(search.toLowerCase()));
+function CustomPackStudio({locale,customPacks,onPacksUpdated}){
+  const t=(key,vars)=>translate(locale,key,vars);
+  const [packName,setPackName]=useState('');
+  const [charName,setCharName]=useState('');
+  const [prompt,setPrompt]=useState('');
+  const [normalFile,setNormalFile]=useState(null);
+  const [happyFile,setHappyFile]=useState(null);
+  const [concernFile,setConcernFile]=useState(null);
+  const [bgFile,setBgFile]=useState(null);
+  const [busy,setBusy]=useState(false);
+  const [status,setStatus]=useState('');
+
+  const handleUpload=async event=>{
+    event.preventDefault();
+    if(!normalFile&&!bgFile){setStatus(t('customNeedAsset'));return;}
+    const name=packName.trim()||charName.trim()||'Custom Pack';
+    setBusy(true);setStatus('');
+    try{
+      const body={name,characterName:charName.trim()||name,prompt:prompt.trim()};
+      if(normalFile)body.normal=await readFileAsPayload(normalFile);
+      if(happyFile)body.happy=await readFileAsPayload(happyFile);
+      if(concernFile)body.concern=await readFileAsPayload(concernFile);
+      if(bgFile)body.background=await readFileAsPayload(bgFile);
+      const res=await fetch('/nekojishi-ui/custom-packs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const data=await res.json();
+      if(!res.ok)throw new Error(data.error||`HTTP ${res.status}`);
+      onPacksUpdated(data.packs??[]);
+      setPackName('');setCharName('');setPrompt('');setNormalFile(null);setHappyFile(null);setConcernFile(null);setBgFile(null);
+      setStatus(t('customSavedOk',{name:data.pack?.name??name}));
+    }catch(error){
+      setStatus(t('customFailed',{error:error.message}));
+    }finally{setBusy(false);}
+  };
+
+  const handleDelete=async pack=>{
+    setBusy(true);setStatus('');
+    try{
+      const res=await fetch(`/nekojishi-ui/custom-packs/${encodeURIComponent(pack.id)}`,{method:'DELETE'});
+      const data=await res.json();
+      if(!res.ok)throw new Error(data.error||`HTTP ${res.status}`);
+      onPacksUpdated(data.packs??[]);
+      setStatus(t('customDeletedOk',{name:pack.name}));
+    }catch(error){
+      setStatus(t('customFailed',{error:error.message}));
+    }finally{setBusy(false);}
+  };
+
+  return <fieldset className="vn-custom-studio">
+    <legend>{t('customPackSection')}</legend>
+    <p className="vn-explanation">{t('customPackIntro')}</p>
+    <form className="vn-custom-form" onSubmit={handleUpload}>
+      <div className="vn-custom-row">
+        <label><span>{t('customPackName')}</span><input type="text" value={packName} onChange={e=>setPackName(e.target.value)} placeholder={t('customPackNamePlaceholder')} maxLength={80}/></label>
+        <label><span>{t('customCharName')}</span><input type="text" value={charName} onChange={e=>setCharName(e.target.value)} placeholder={t('customCharNamePlaceholder')} maxLength={40}/></label>
+      </div>
+      <div className="vn-custom-files">
+        <label><span>{t('customNormalFile')}</span><input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={e=>setNormalFile(e.target.files?.[0]??null)}/></label>
+        <label><span>{t('customHappyFile')}</span><input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={e=>setHappyFile(e.target.files?.[0]??null)}/></label>
+        <label><span>{t('customConcernFile')}</span><input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={e=>setConcernFile(e.target.files?.[0]??null)}/></label>
+        <label><span>{t('customBgFile')}</span><input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={e=>setBgFile(e.target.files?.[0]??null)}/></label>
+      </div>
+      <label className="vn-custom-prompt"><span>{t('customPrompt')}</span><textarea rows={2} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder={t('customPromptPlaceholder')} maxLength={2000}/></label>
+      <div className="vn-custom-actions"><button type="submit" className="vn-btn-primary" disabled={busy}>{busy?t('customUploading'):t('customUploadBtn')}</button>{status&&<span className="vn-custom-status" role="status">{status}</span>}</div>
+    </form>
+    <div className="vn-custom-list">
+      <strong>{t('customInstalledList')}</strong>
+      {!customPacks.length&&<p className="vn-explanation">{t('customNoneInstalled')}</p>}
+      {customPacks.map(pack=><div className="vn-custom-item" key={pack.id}><span>{pack.name} <small>({pack.characters.length} chars · {pack.scenes.length} scenes)</small></span><button type="button" disabled={busy} onClick={()=>handleDelete(pack)}>{t('customDeleteBtn')}</button></div>)}
+    </div>
+  </fieldset>;
+}
+
+function Appearance({preferences,locale,customPacks,onPacksUpdated,onChange}){
+  const t=(key,vars)=>translate(locale,key,vars);
+  const characters=buildCharacterRegistry(customPacks);
+  const allScenes=buildSceneList(customPacks);
+  const [search,setSearch]=useState('');const [group,setGroup]=useState('all');
+  const hasSelectableCharacters=gameResources||Object.values(characters).some(c=>c.custom);
+  const selectableEntries=Object.entries(characters).filter(([key,ch])=>key==='none'||gameResources||ch.custom);
+  const scenes=allScenes.filter(scene=>{
+    if(group==='scene'&&scene.group!=='场景')return false;
+    if(group==='other'&&scene.group!=='其他背景')return false;
+    if(group==='custom'&&scene.group!=='自定义')return false;
+    return `${scene.label} ${scene.source}`.toLowerCase().includes(search.toLowerCase());
+  });
+  const activeScene=sceneFor(preferences.scene,allScenes);
   return <div className="vn-appearance">
-    <p className="vn-explanation">人物与模型独立选择。启用角色表达后，单角色或同角色会加载对应 skill；模型、任务工具与原生工作流程保持不变。</p>
-    {!gameResources&&<p className="vn-explanation">当前为轻量舞台。人物使用你本机的游戏资源，按 README 导入并构建后即可选择原版角色。</p>}<div className="vn-character-selects">{[['left','左侧人物'],['right','右侧人物']].map(([side,label])=><fieldset key={side}><legend>{label}</legend><div className="vn-character-cards">{Object.entries(CHARACTERS).filter(([key])=>gameResources||key==='none').map(([key,character])=><button type="button" className="vn-character-card" aria-pressed={preferences[side]===key} key={key} onClick={()=>onChange({[side]:key})}>{character.normal?<img src={asset(character.normal)} alt=""/>:<span className="vn-none-character" aria-hidden="true">∅</span>}<strong>{character.name}</strong></button>)}</div></fieldset>)}</div>
-    <fieldset><legend>角色表达</legend><label className="vn-check"><input type="checkbox" disabled={!gameResources} checked={preferences.persona} onChange={event=>onChange({persona:event.target.checked})}/>单角色或两侧同角色时，启用对应人物 skill</label><p className="vn-explanation">只改变表达方式，模型和任务工具保持原样。正在执行的任务结束后再更新角色表达。</p></fieldset>
-    <fieldset><legend>游戏场景</legend><div className="vn-scene-toolbar"><input type="search" aria-label="搜索游戏场景" placeholder="搜索场景名称或原文件名" value={search} onChange={e=>setSearch(e.target.value)}/><select aria-label="背景分类" value={group} onChange={e=>setGroup(e.target.value)}><option>场景</option><option>其他背景</option><option>全部</option></select></div><p className="vn-explanation">当前：{sceneFor(preferences.scene).label}。共 {SCENES.length} 张游戏背景，显示 {scenes.length} 张。</p><div className="vn-scene-grid">{scenes.map(scene=><button type="button" key={scene.id} className="vn-scene-card" aria-pressed={preferences.scene===scene.id} aria-label={scene.label+' '+scene.source} onClick={()=>onChange({scene:scene.id})}><img src={asset(scene.file)} alt="" loading="lazy" decoding="async"/><strong>{scene.label}</strong><small>{scene.source.slice(3)}</small></button>)}</div>{!scenes.length&&<p className="vn-explanation">没有匹配的背景，可尝试切换分类。</p>}</fieldset>
-    <fieldset><legend>动作与阅读</legend>
-    <label className="vn-check"><input type="checkbox" checked={preferences.motion} onChange={e=>onChange({motion:e.target.checked})}/>轻微呼吸与表情过渡</label>
-    <label className="vn-check"><input type="checkbox" checked={preferences.showPortrait} onChange={e=>onChange({showPortrait:e.target.checked})}/>显示任务状态头像</label>
-    <label className="vn-check"><input type="checkbox" checked={preferences.textShadow} onChange={e=>onChange({textShadow:e.target.checked})}/>文字阅读描边</label></fieldset>
+    <p className="vn-explanation">{t('appearanceIntro')}</p>
+    {!gameResources&&<p className="vn-explanation">{t('demoModeHint')}</p>}
+    <div className="vn-character-selects">{[['left',t('leftCharacter')],['right',t('rightCharacter')]].map(([side,label])=><fieldset key={side}><legend>{label}</legend><div className="vn-character-cards">{selectableEntries.map(([key,character])=><button type="button" className="vn-character-card" aria-pressed={preferences[side]===key} key={key} onClick={()=>onChange({[side]:key})}>{character.normal?<img src={spriteSrc(character,'normal')} alt=""/>:<span className="vn-none-character" aria-hidden="true">∅</span>}<strong>{key==='none'?t('none'):character.name}</strong></button>)}</div></fieldset>)}</div>
+    <fieldset><legend>{t('personaSection')}</legend><label className="vn-check"><input type="checkbox" disabled={!hasSelectableCharacters} checked={preferences.persona} onChange={event=>onChange({persona:event.target.checked})}/>{t('personaToggle')}</label><p className="vn-explanation">{t('personaHint')}</p></fieldset>
+    <fieldset><legend>{t('scenesSection')}</legend><div className="vn-scene-toolbar"><input type="search" aria-label={t('sceneSearchAria')} placeholder={t('sceneSearchPlaceholder')} value={search} onChange={e=>setSearch(e.target.value)}/><select aria-label={t('sceneGroupAria')} value={group} onChange={e=>setGroup(e.target.value)}><option value="all">{t('groupAll')}</option><option value="scene">{t('groupScene')}</option><option value="other">{t('groupOther')}</option><option value="custom">{t('groupCustom')}</option></select></div><p className="vn-explanation">{t('sceneCount',{current:activeScene.label,total:allScenes.length,shown:scenes.length})}</p><div className="vn-scene-grid">{scenes.map(scene=><button type="button" key={scene.id} className="vn-scene-card" aria-pressed={preferences.scene===scene.id} aria-label={scene.label+' '+scene.source} onClick={()=>onChange({scene:scene.id})}><img src={sceneSrc(scene)} alt="" loading="lazy" decoding="async"/><strong>{scene.label}</strong><small>{scene.source.slice(3)}</small></button>)}</div>{!scenes.length&&<p className="vn-explanation">{t('sceneEmpty')}</p>}</fieldset>
+    <fieldset><legend>{t('motionSection')}</legend>
+    <label className="vn-check"><input type="checkbox" checked={preferences.motion} onChange={e=>onChange({motion:e.target.checked})}/>{t('motionToggle')}</label>
+    <label className="vn-check"><input type="checkbox" checked={preferences.showPortrait} onChange={e=>onChange({showPortrait:e.target.checked})}/>{t('portraitToggle')}</label>
+    <label className="vn-check"><input type="checkbox" checked={preferences.textShadow} onChange={e=>onChange({textShadow:e.target.checked})}/>{t('textShadowToggle')}</label>
+    <label className="vn-locale-row"><span>{t('languageLabel')}</span><select value={preferences.locale??'auto'} onChange={e=>onChange({locale:e.target.value})}>{SUPPORTED_LOCALES.map(code=><option key={code} value={code}>{LOCALE_LABELS[code]}</option>)}</select></label>
+    </fieldset>
+    <CustomPackStudio locale={locale} customPacks={customPacks} onPacksUpdated={onPacksUpdated}/>
   </div>;
 }
 
-function Modal({panel,preferences,sessions,current,close,update,openSession,newSession}){
+function Modal({panel,preferences,locale,customPacks,onPacksUpdated,sessions,current,close,update,openSession,newSession}){
+  const t=(key,vars)=>translate(locale,key,vars);
+  const allScenes=buildSceneList(customPacks);
+  const activeScene=sceneFor(preferences.scene,allScenes);
   const ref=useRef(null);
   useEffect(()=>{
     const previous=document.activeElement;const root=ref.current;if(!root)return;
@@ -86,34 +209,42 @@ function Modal({panel,preferences,sessions,current,close,update,openSession,newS
   },[panel]);
   const list=Object.values(sessions.byId??{}).filter(item=>item&&typeof item.id==='string'||item&&typeof item.sessionId==='string');
   return createPortal(<div className="vn-modal-mask" data-neko-modal="" onPointerDown={e=>{if(e.target===e.currentTarget)close();}}><section className="vn-modal" role="dialog" aria-modal="true" aria-labelledby="vn-modal-title" ref={ref}>
-    <header><h2 id="vn-modal-title">{panel==='sessions'?'读取会话':'人物与场景'}</h2><button type="button" aria-label="关闭" className="vn-close" onClick={close}>×</button></header>
-    <div className="vn-modal-content">{panel==='sessions'?<><p className="vn-explanation">选择会话继续工作。此处沿用原生对话，不回滚文件。</p><div className="vn-saves"><button type="button" className="vn-save-card vn-save-new" onClick={()=>{newSession();close();}}><span>＋</span><strong>新的对话</strong><small>返回主界面</small></button>{list.map(item=>{const id=item.id??item.sessionId;return <button type="button" key={id} className="vn-save-card" aria-current={id===current?'true':undefined} onClick={()=>{openSession(id);close();}}><div className="vn-save-preview" style={{backgroundImage:`url('${asset(sceneFor(preferences.scene).file)}')`}}/><strong>{item.displayTitle||item.title||item.name||'未命名对话'}</strong><small>{item.running?'正在运行':'继续对话'}</small></button>;})}</div></>:<Appearance preferences={preferences} onChange={update}/>}</div>
+    <header><h2 id="vn-modal-title">{panel==='sessions'?t('modalSessions'):t('modalAppearance')}</h2><button type="button" aria-label={t('close')} className="vn-close" onClick={close}>×</button></header>
+    <div className="vn-modal-content">{panel==='sessions'?<><p className="vn-explanation">{t('sessionsHint')}</p><div className="vn-saves"><button type="button" className="vn-save-card vn-save-new" onClick={()=>{newSession();close();}}><span>＋</span><strong>{t('newChat')}</strong><small>{t('returnHome')}</small></button>{list.map(item=>{const id=item.id??item.sessionId;return <button type="button" key={id} className="vn-save-card" aria-current={id===current?'true':undefined} onClick={()=>{openSession(id);close();}}><div className="vn-save-preview" style={{backgroundImage:`url('${sceneSrc(activeScene)}')`}}/><strong>{item.displayTitle||item.title||item.name||t('unnamedChat')}</strong><small>{item.running?t('running'):t('resumeChat')}</small></button>;})}</div></>:<Appearance preferences={preferences} locale={locale} customPacks={customPacks} onPacksUpdated={onPacksUpdated} onChange={update}/>}</div>
   </section></div>,document.body);
 }
 
 function NativeActions({useUI,openPanel,toggleEnabled}){
-  const ui=useUI(s=>s);return <div className="vn-native-actions" data-neko-actions="">
-    <GameButton icon="clock" label="会话存档" onClick={()=>openPanel('sessions')}/>
-    <GameButton icon="paw" label="人物与场景" onClick={()=>openPanel('characters')}/>
-    <GameButton icon="hide" label={ui.preferences.enabled?'切回原界面':'启用家有大猫界面'} onClick={toggleEnabled}/>
+  const ui=useUI(s=>s);
+  const locale=resolveLocale(ui.preferences.locale,typeof navigator!=='undefined'?navigator.language:'');
+  const t=key=>translate(locale,key);
+  return <div className="vn-native-actions" data-neko-actions="">
+    <GameButton icon="clock" label={t('actionSessions')} onClick={()=>openPanel('sessions')}/>
+    <GameButton icon="paw" label={t('actionAppearance')} onClick={()=>openPanel('characters')}/>
+    <GameButton icon="hide" label={ui.preferences.enabled?t('actionRestoreNative'):t('actionEnableTheme')} onClick={toggleEnabled}/>
   </div>;
 }
 
-function Stage({useUI,useMood,useSessions,usePanelInfo,updatePreferences,openPanel,closePanel,toggleLeft,toggleRight,openSession,newSession}){
+function Stage({useUI,useMood,useSessions,usePanelInfo,updatePreferences,setCustomPacks,openPanel,closePanel,toggleLeft,toggleRight,openSession,newSession}){
   const ui=useUI(s=>s);const moodState=useMood(s=>s);const sessions=useSessions(s=>s);const current=currentSession(sessions);const preferences=ui.preferences;const mood=MOODS[moodState.mood]??MOODS.idle;
+  const locale=resolveLocale(preferences.locale,typeof navigator!=='undefined'?navigator.language:'');
+  const t=key=>translate(locale,key);
+  const characters=buildCharacterRegistry(ui.customPacks);
+  const allScenes=buildSceneList(ui.customPacks);
   const panel=usePanelInfo(state=>state.activePanelId);const sceneVisible=!['plugins','schedules'].includes(panel);
-  const role=roleForSelection(preferences.left,preferences.right,preferences.persona);
+  const role=roleForSelection(preferences.left,preferences.right,preferences.persona,characters);
   const busy=['thinking','working','speaking','waiting','approval'].includes(moodState.mood);
   const [binding,setBinding]=useState('pending');const [musicMount,setMusicMount]=useState(null);
-  const selection=useRef(null),remeasure=useRef(()=>{});selection.current={left:preferences.left,right:preferences.right,expression:mood.expression,showPortrait:preferences.showPortrait};
+  const selection=useRef(null),remeasure=useRef(()=>{});
+  selection.current={left:preferences.left,right:preferences.right,expression:mood.expression,showPortrait:preferences.showPortrait,characters};
   const stage=useRef(null);const [mount,setMount]=useState(null);const [room,setRoom]=useState({left:0,top:0,width:0,height:0,footer:180,spriteHeight:0,leftX:40,rightX:800,composerLeft:40,composerRight:40,composerTop:640,leftOpen:false,rightOpen:false});
-  useEffect(()=>{if(busy)return;const controller=new AbortController();setBinding('pending');fetch('/nekojishi-ui/persona',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId:current??null,left:preferences.left,right:preferences.right,enabled:preferences.persona}),signal:controller.signal}).then(response=>{if(!response.ok)throw Error('Role binding unavailable');return response.json();}).then(()=>setBinding('ready')).catch(error=>{if(error.name!=='AbortError')setBinding('error');});return()=>controller.abort();},[current,preferences.left,preferences.right,preferences.persona,busy]);
-  useEffect(()=>{remeasure.current();},[preferences.left,preferences.right,preferences.showPortrait,preferences.persona,mood.expression,panel]);
+  useEffect(()=>{
+    fetch('/nekojishi-ui/custom-packs').then(r=>r.ok?r.json():null).then(data=>{if(data?.packs)setCustomPacks(data.packs);}).catch(()=>{});
+  },[]);
+  useEffect(()=>{if(busy)return;const controller=new AbortController();setBinding('pending');fetch('/nekojishi-ui/persona',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId:current??null,left:preferences.left,right:preferences.right,enabled:preferences.persona}),signal:controller.signal}).then(response=>{if(!response.ok)throw Error('Role binding unavailable');return response.json();}).then(()=>setBinding('ready')).catch(error=>{if(error.name!=='AbortError')setBinding('error');});return()=>controller.abort();},[current,preferences.left,preferences.right,preferences.persona,busy,ui.customPacks]);
+  useEffect(()=>{remeasure.current();},[preferences.left,preferences.right,preferences.showPortrait,preferences.persona,mood.expression,panel,ui.customPacks]);
   useEffect(()=>{
     const sidebar=document.querySelector('[data-neko-sidebar]');if(!sidebar)return;const anchor=document.createElement('div');anchor.dataset.nekoMusicMount='';
-    // DSH 0.2.2 builds the sidebar as logo row / new-session row / scroll region / footer.
-    // Appending the player inside the new-session row squeezed that row and covered the
-    // sidebar controls, so mount it as a sibling right after the whole row instead.
     const place=()=>{if(anchor.isConnected)return;const buttons=[...sidebar.querySelectorAll('button[aria-label]')].filter(button=>/^(新建会话|新建对话|New session|New conversation|New chat)$/i.test(button.getAttribute('aria-label')));const button=buttons.at(-1);if(!button)return;
       const row=button.closest('[class*="newSessionRow"]')??button.parentElement?.parentElement;
       if(row&&row.parentElement&&sidebar.contains(row))row.after(anchor);else button.after(anchor);
@@ -143,34 +274,35 @@ function Stage({useUI,useMood,useSessions,usePanelInfo,updatePreferences,openPan
     const observer=new ResizeObserver(schedule);observer.observe(center);
     const attributes=new MutationObserver(schedule);attributes.observe(frame,{attributes:true,attributeFilter:['data-sidebar-collapsed','data-rightbar-collapsed','data-rightbar-fullscreen','style']});
     const children=new MutationObserver(records=>{
-      // Streamed text never triggers geometry reads. Observe only replaced seats.
       if(records.some(record=>[...record.addedNodes].some(node=>node instanceof Element&&(node.matches('[data-composer-seat],[data-conversation-content]')||node.querySelector('[data-composer-seat],[data-conversation-content]')))||[...record.removedNodes].some(node=>node===seat||node instanceof Element&&seat&&node.contains(seat))))schedule();
     });children.observe(center,{childList:true,subtree:true});
     measure();
-    // Start in the requested uncluttered scene. Later user toggles remain native.
     if(!frame.hasAttribute('data-sidebar-collapsed'))toggleLeft();
     return()=>{disposed=true;remeasure.current=()=>{};cancelAnimationFrame(animation);observer.disconnect();attributes.disconnect();children.disconnect();delete frame.dataset.nekoFrame;delete center.dataset.nekoCenter;for(const property of ['--vn-safe-side','--vn-flow-width','--vn-flow-offset'])center.style.removeProperty(property);if(sidebar instanceof HTMLElement)delete sidebar.dataset.nekoSidebar;for(const node of tagged)delete node.dataset.nekoContent;};
   },[]);
   useEffect(()=>{
     const html=document.documentElement;const oldScene=html.style.getPropertyValue('--vn-scene');const old={enabled:html.getAttribute('data-neko-enabled'),scene:html.getAttribute('data-neko-scene'),motion:html.getAttribute('data-neko-motion'),shadow:html.getAttribute('data-neko-shadow')};
+    const activeScene=sceneFor(preferences.scene,allScenes);
     html.setAttribute('data-neko-enabled',String(preferences.enabled));html.setAttribute('data-neko-scene',preferences.scene);html.setAttribute('data-neko-motion',String(preferences.motion));html.setAttribute('data-neko-shadow',String(preferences.textShadow));
-    html.style.setProperty('--vn-scene',`url("${asset(sceneFor(preferences.scene).file)}")`);
+    html.style.setProperty('--vn-scene',`url("${sceneSrc(activeScene)}")`);
     return()=>{if(oldScene)html.style.setProperty('--vn-scene',oldScene);else html.style.removeProperty('--vn-scene');for(const [key,value] of Object.entries(old)){const name='data-neko-'+key;if(value===null)html.removeAttribute(name);else html.setAttribute(name,value);}};
-  },[preferences.enabled,preferences.scene,preferences.motion,preferences.textShadow]);
-  const left=CHARACTERS[preferences.left],right=CHARACTERS[preferences.right];const portraitRole=preferences.right!=='none'?preferences.right:preferences.left;const portraitCharacter=CHARACTERS[portraitRole];
+  },[preferences.enabled,preferences.scene,preferences.motion,preferences.textShadow,ui.customPacks]);
+  const left=characters[preferences.left],right=characters[preferences.right];
+  const portraitRole=preferences.right!=='none'?preferences.right:preferences.left;
+  const portraitCharacter=characters[portraitRole];
   return <div className="vn-shell" ref={stage} data-neko-shell="" data-mood={moodState.mood} data-enabled={preferences.enabled} data-persona-status={binding} data-role={role??'none'}>
-    {musicMount&&createPortal(<MusicPlayer/>,musicMount)}
+    {musicMount&&createPortal(<MusicPlayer locale={locale}/>,musicMount)}
     {preferences.enabled&&<>{mount&&createPortal(<div className="vn-stage" data-neko-stage="" data-mood={moodState.mood} data-scene-visible={sceneVisible} data-compact={room.width<620} style={{'--vn-footer':`${room.footer}px`,'--vn-sprite-height':`${room.spriteHeight}px`,'--vn-left-x':`${room.leftX}px`,'--vn-right-x':`${room.rightX}px`,'--vn-composer-left':`${room.composerLeft}px`,'--vn-composer-right':`${room.composerRight}px`,'--vn-composer-bottom':`${Math.max(0,room.height-room.composerTop)}px`}}>
       <div className="vn-vignette"/>
-      {sceneVisible&&preferences.left!=='none'&&<img className="vn-character vn-character-left" data-neko-character="left" src={asset(left[mood.expression])} alt={left.name} draggable="false"/>}
-      {sceneVisible&&preferences.right!=='none'&&<img className="vn-character vn-character-right" data-neko-character="right" src={asset(right[mood.expression])} alt={right.name} draggable="false"/>}
-      {sceneVisible&&preferences.showPortrait&&portraitRole!=='none'&&<div className="vn-status" role="status" aria-live="polite"><img src={asset(`${portraitRole}-portrait-${mood.portrait}.png`)} alt=""/><span><strong>{portraitCharacter.name}</strong><small>{mood.label}</small>{role&&<small className="vn-role-label">角色表达 · {CHARACTERS[role].name}</small>}</span></div>}
-      {sceneVisible&&!current&&<div className="vn-main-title"><img src={asset('logo.png')} alt="家有大猫"/></div>}
+      {sceneVisible&&preferences.left!=='none'&&left&&<img className="vn-character vn-character-left" data-neko-character="left" src={spriteSrc(left,mood.expression)} alt={left.name} draggable="false"/>}
+      {sceneVisible&&preferences.right!=='none'&&right&&<img className="vn-character vn-character-right" data-neko-character="right" src={spriteSrc(right,mood.expression)} alt={right.name} draggable="false"/>}
+      {sceneVisible&&preferences.showPortrait&&portraitRole!=='none'&&portraitCharacter&&<div className="vn-status" role="status" aria-live="polite"><img src={portraitSrc(portraitRole,portraitCharacter,mood.portrait)} alt=""/><span><strong>{portraitCharacter.name}</strong><small>{moodLabel(locale,moodState.mood)}</small>{role&&characters[role]&&<small className="vn-role-label">{t('roleLabelPrefix')}{characters[role].name}</small>}</span></div>}
+      {sceneVisible&&!current&&<div className="vn-main-title"><img src={asset('logo.png')} alt="Agent Novel"/></div>}
     </div>,mount)}
-    <div className="vn-side-toggle vn-side-toggle-left"><GameButton icon="clock" label={room.leftOpen?'收起对话与账户栏':'打开对话与账户栏'} aria-expanded={room.leftOpen} onClick={toggleLeft}/></div>
-    <div className="vn-side-toggle vn-side-toggle-right"><GameButton icon="paper" label={room.rightOpen?'收起资源栏':'打开资源栏'} aria-expanded={room.rightOpen} onClick={toggleRight} disabled={!current}/></div></>}
+    <div className="vn-side-toggle vn-side-toggle-left"><GameButton icon="clock" label={room.leftOpen?t('toggleLeftOpen'):t('toggleLeftClosed')} aria-expanded={room.leftOpen} onClick={toggleLeft}/></div>
+    <div className="vn-side-toggle vn-side-toggle-right"><GameButton icon="paper" label={room.rightOpen?t('toggleRightOpen'):t('toggleRightClosed')} aria-expanded={room.rightOpen} onClick={toggleRight} disabled={!current}/></div></>}
     {ui.notice&&<div className="vn-notice" role="alert">{ui.notice}</div>}
-    {ui.panel&&<Modal panel={ui.panel} preferences={preferences} sessions={sessions} current={current} close={closePanel} update={updatePreferences} openSession={openSession} newSession={newSession}/>}
+    {ui.panel&&<Modal panel={ui.panel} preferences={preferences} locale={locale} customPacks={ui.customPacks} onPacksUpdated={setCustomPacks} sessions={sessions} current={current} close={closePanel} update={updatePreferences} openSession={openSession} newSession={newSession}/>}
   </div>;
 }
 
@@ -194,11 +326,10 @@ export async function apply(ctx){
   },'nekojishi: reversible theme tokens');
   ctx.effect(()=>{const style=document.createElement('style');style.dataset.plugin=ID;style.textContent=__NEKO_CSS__;document.head.appendChild(style);return()=>style.remove();},'nekojishi: styles');
   const common=()=>({hooks:{uI:ui},openPanel:ui.panel,toggleEnabled:()=>ui.preferences({enabled:!ui.getSnapshot().preferences.enabled})});
-  // Framework names injected `uI` as useUI; no independent React subscriptions.
   ctx.slots.inject('shell.overlay',()=>ctx.slots.register({name:'shell.overlay',id:'nekojishi-stage',order:10,inject:()=>({hooks:{uI:ui,mood},
-    updatePreferences:ui.preferences,openPanel:ui.panel,closePanel:()=>ui.panel(null),
+    updatePreferences:ui.preferences,setCustomPacks:ui.setCustomPacks,openPanel:ui.panel,closePanel:()=>ui.panel(null),
     toggleLeft:()=>ctx.layout?.toggleSidebar?.(),
-    toggleRight:()=>{try{ctx.sidebarRight?.toggleExpanded?.();}catch(error){ui.notice('请先选择工作区或打开一个对话。');console.warn('Resource sidebar is not ready',error);}},
+    toggleRight:()=>{try{ctx.sidebarRight?.toggleExpanded?.();}catch(error){const loc=resolveLocale(ui.getSnapshot().preferences.locale,typeof navigator!=='undefined'?navigator.language:'');ui.notice(translate(loc,'rightBarNotReady'));console.warn('Resource sidebar is not ready',error);}},
     openSession:id=>ctx.uiWorkspace?.openSession?.(id),newSession:()=>ctx.uiWorkspace?.startSession?.(),
   })},Stage));
   ctx.slots.inject('conversation.input.right',()=>ctx.slots.register({name:'conversation.input.right',id:'nekojishi-controls',order:100,inject:common},NativeActions));

@@ -1,8 +1,8 @@
 {
   "name": "dsh-nekojishi-vn",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "private": true,
-  "description": "Unofficial visual-novel theme for DSH; game resources are imported locally and not redistributed.",
+  "description": "Universal visual-novel workspace & custom VN pack engine for DeepSeek Harness (4-language UI, reactive characters, music player, optional local game import).",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -16,8 +16,10 @@
     "skills/*/SKILL.md",
     "cordis.patch.yml",
     "README.md",
+    "README.en.md",
     "README.zh-TW.md",
     "README.ja.md",
+    "CHANGELOG.md",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md"
   ],

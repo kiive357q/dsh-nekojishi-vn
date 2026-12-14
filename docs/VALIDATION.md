@@ -1,6 +1,9 @@
 # 验证范围
 
-版本：0.4.1（基于本机主题 0.3.2），针对官方 DSH 0.2.2-rc.5 修复并复验。
+版本：0.5.0（基于 0.4.1，针对官方 DSH `0.2.2-rc.5` 持续迭代）。
+
+- **0.5.0 新增能力与自动化验证**：新增通用自定义 VN 资源包引擎（Host 端 `/nekojishi-ui/custom-packs` 与 `/nekojishi-custom`、图片魔数与 SVG 脚本过滤、自定义角色表达注入、面板上传/删除及 CLI 导入脚本 `scripts/import-custom-pack.mjs`）、四语实时 UI 国际化（`zh-CN`/`zh-TW`/`ja`/`en`）、跨平台安装脚本 `install.sh` 与英文说明 `README.en.md`；单元测试扩展至 **13/13** 全部通过，`npm run build` 与 `npm run release:check`（仅含原创演示包）全部通过。
+- 0.4.1 针对官方 DSH 0.2.2-rc.5 修复并复验：
 
 - 0.2.2-rc.5 兼容修复：主列选择器改为匹配 `mainPanel`（`[data-neko-center] > :not([data-neko-stage])`）；音乐播放器改挂到侧栏 new-session 行之后并在折叠栏隐藏；工具栏按钮统一 28px；侧栏 `data-animating` 过渡期间人物与状态座位同步缓动；`engines.dsh` 改为 `>=0.2.2-rc.5 <0.3.0`。
 - 单元测试 10/10 通过；隔离官方 0.2.2-rc.5 web 宿主下浏览器回归 7/7 通过（新增播放器布局断言），无浏览器运行时错误。

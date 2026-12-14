@@ -3,12 +3,17 @@ import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import {installPersona} from './host-persona.mjs';
+import {installCustomPacks} from './custom-pack.mjs';
 import pack from './resource-pack.json' with {type:'json'};
 
 export const inject = ['webServer','skills','systemPrompt'];
-/** Serve only the package-owned manifest entries; no arbitrary filesystem paths. */
+/** Serve only the package-owned manifest entries and validated user custom packs; no arbitrary filesystem paths. */
 export async function apply(ctx) {
-  await installPersona(ctx);
+  const persona = await installPersona(ctx);
+  await installCustomPacks(ctx, async () => {
+    await persona.refreshCustom();
+    ctx.emit('system-prompt/change');
+  });
   const root=fileURLToPath(new URL(pack.kind==='game'?'../assets/':'../demo-assets/',import.meta.url));
   let manifest;
   try{manifest=JSON.parse(await readFile(join(root,'manifest.json'),'utf8'));}

@@ -166,5 +166,23 @@ html[data-neko-enabled="true"] [data-neko-frame][data-sidebar-collapsed] [data-n
 .vn-save-new {justify-content:center;align-items:center}
 .vn-save-new>span {font-size:36px;color:#ffb746}
 .vn-notice {position:absolute;bottom:90px;left:50%;transform:translateX(-50%);color:#fff;background:#171b26ed;padding:12px 20px;border:1px solid #ffffff3d;pointer-events:auto}
-@media(max-width:750px){.vn-character-selects{grid-template-columns:1fr}.vn-saves,.vn-scene-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.vn-modal header{padding:15px}.vn-modal-content{padding:15px}.vn-status small{font-size:11px}.vn-native-actions .vn-game-button{width:23px;height:23px}}
+.vn-locale-row {display:flex;align-items:center;gap:12px;margin:13px 0 4px;font-size:14px;color:#e9e6df}
+.vn-locale-row select {background:#121a26c9;color:#f4f2ed;border:1px solid #fff5;border-radius:5px;padding:6px 10px}
+.vn-custom-form {display:flex;flex-direction:column;gap:12px}
+.vn-custom-row {display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.vn-custom-files {display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.vn-custom-form label {display:flex;flex-direction:column;gap:4px;font-size:12px;color:#d7d4cc}
+.vn-custom-form input[type="text"],.vn-custom-form textarea {background:#121a26c9;color:#f4f2ed;border:1px solid #fff4;border-radius:5px;padding:8px 10px;font:inherit}
+.vn-custom-form input[type="file"] {font-size:11px;color:#d7d4cc}
+.vn-custom-actions {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.vn-btn-primary {padding:8px 18px;border:1px solid #ffb746;background:#ffb74626;color:#ffd294;border-radius:5px;cursor:pointer;font-size:13px}
+.vn-btn-primary:hover:not(:disabled) {background:#ffb74642}
+.vn-btn-primary:disabled {opacity:.45;cursor:not-allowed}
+.vn-custom-status {font-size:12px;color:#ffd294}
+.vn-custom-list {margin-top:16px;padding-top:12px;border-top:1px solid #ffffff26}
+.vn-custom-list>strong {display:block;margin-bottom:8px;font-size:13px;color:#ffd294;font-weight:500}
+.vn-custom-item {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;margin-bottom:6px;background:#10182288;border:1px solid #ffffff24;border-radius:4px;font-size:13px}
+.vn-custom-item small {color:#bbb9b1;font-size:11px}
+.vn-custom-item button {padding:4px 10px;border:1px solid #ff7b7b66;background:#ff7b7b1a;color:#ffb4b4;border-radius:4px;cursor:pointer;font-size:12px}
+@media(max-width:750px){.vn-character-selects,.vn-custom-row,.vn-custom-files{grid-template-columns:1fr}.vn-saves,.vn-scene-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.vn-modal header{padding:15px}.vn-modal-content{padding:15px}.vn-status small{font-size:11px}.vn-native-actions .vn-game-button{width:23px;height:23px}}
 @media(prefers-reduced-motion:reduce){.vn-character{animation:none!important}.vn-game-button{transition:none}.vn-character{transition:none}}

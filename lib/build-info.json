@@ -1,6 +1,6 @@
 {
   "package": "dsh-nekojishi-vn",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "dsh": ">=0.2.2-rc.5 <0.3.0",
-  "built": "2026-12-14T11:10:12.462Z"
+  "built": "2026-12-14T11:15:04.023Z"
 }

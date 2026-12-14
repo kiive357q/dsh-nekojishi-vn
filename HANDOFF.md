@@ -32,6 +32,12 @@ Windows 默认安装使用 install.ps1 与预构建文件，无需另装编译�
 
 ### 下一步
 
-- 桌面端刷新页面即可加载新 client bundle；若 Host 侧未热更新，重启客户端一次。
 - 若日后 DSH 升到 0.3.x，先复核 `[data-neko-center]`/侧栏行结构，再放宽 `engines.dsh`。
+
+## 2026-12-14 第四轮：v0.5.0 通用 VN 引擎化 + 四语 UI + 跨平台安装
+
+- 新增 `src/i18n.mjs`：完整四语（`zh-CN`/`zh-TW`/`ja`/`en`）实时切换与自动语言识别。
+- 新增 `src/custom-pack.mjs` 与 `scripts/import-custom-pack.mjs`：通用自定义 VN 资源包引擎（魔数校验、SVG XSS 拦截、路径穿越防护、自定义角色轮廓避让与自定义角色口吻注入）。
+- 新增 `install.sh`（macOS/Linux）、`README.en.md` 与 `CHANGELOG.md`。
+- 验证：`npm run build`、`npm test`（13/13 PASS）、`npm run release:check` 通过并推送发布 GitHub Release `v0.5.0`。
 
