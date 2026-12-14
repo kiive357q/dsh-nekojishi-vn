@@ -25,6 +25,13 @@ try{
   const response=await page.request.get(new URL('/nekojishi-assets/'+(game?'tig-normal.png':'dialogue.png'),url).href);assert.equal(response.status(),200);assert.match(response.headers()['content-type'],game?/png/:/svg/);
  });
  await page.screenshot({path:'.verification/public-demo.png'});
+ await check('music player sits after the new-session row and hides on the collapsed rail',async()=>{
+  await page.waitForFunction(()=>document.querySelector('[data-neko-music-mount]')!==null);
+  const layout=await page.evaluate(()=>{const mount=document.querySelector('[data-neko-music-mount]');const sidebar=document.querySelector('[data-neko-sidebar]');const row=sidebar?.querySelector('[class*="newSessionRow"]');return {insideRow:Boolean(mount&&row&&row.contains(mount)),mounted:Boolean(mount),visible:mount?mount.getClientRects().length>0:false,collapsed:document.querySelector('[data-neko-frame]')?.hasAttribute('data-sidebar-collapsed')??false};});
+  assert.equal(layout.insideRow,false);
+  assert.equal(layout.mounted,true);
+  if(layout.collapsed)assert.equal(layout.visible,false);
+ });
  await check('resource-aware scenes and character controls',async()=>{
   await page.getByRole('button',{name:'人物与场景',exact:true}).click();
   if(game)await page.getByLabel('背景分类',{exact:true}).selectOption('全部');

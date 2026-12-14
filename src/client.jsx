@@ -6,7 +6,7 @@ import resourcePack from './resource-pack.json';
 const gameResources=resourcePack.kind==='game';
 const ID='dsh-nekojishi-vn';
 const asset=name=>`/nekojishi-assets/${encodeURIComponent(name)}`;
-const currentSession=list=>Object.values(list.byId??{}).find(item=>(item.retainedBy?.mainView??0)>0)?.id;
+const currentSession=list=>Object.values(list?.byId??{}).find(item=>(item?.retainedBy?.mainView??0)>0)?.id;
 export const inject=['slots','layout','theme','sessions','uiSession','sidebarRight','uiWorkspace'];
 
 function makeUI(){
@@ -21,12 +21,17 @@ function makeUI(){
 function makeMood(ctx){
   let snapshot={id:undefined,mood:'idle'},binding,offBinding=[],lastEvent,latestTurnEnd,lastRevision;
   const listeners=new Set();
+  // DSH 0.2.2 keeps sessions.list/SessionBinding, but a renamed face must degrade to
+  // "no character state" instead of throwing out of every subscription callback.
+  const release=()=>{for(const off of offBinding){try{off();}catch{}}offBinding=[];};
+  const track=source=>{try{const off=source?.subscribe?.(publish);if(typeof off==='function')offBinding.push(off);}catch{}};
   const publish=()=>{
-    const id=currentSession(ctx.sessions.list.getSnapshot());const nextBinding=id===undefined?undefined:ctx.sessions.binding(id);
-    if(nextBinding!==binding){for(const off of offBinding)off();offBinding=[];binding=nextBinding;lastEvent=undefined;latestTurnEnd=undefined;lastRevision=undefined;
-      if(binding){offBinding=[binding.session.subscribe(publish),binding.eventSource.subscribe(publish),binding.session.projections.faceOf('goal').subscribe(publish)];}
+    const id=currentSession(ctx.sessions?.list?.getSnapshot?.()??{});
+    let nextBinding;try{nextBinding=id===undefined?undefined:ctx.sessions.binding(id);}catch{nextBinding=undefined;}
+    if(nextBinding!==binding){release();binding=nextBinding;lastEvent=undefined;latestTurnEnd=undefined;lastRevision=undefined;
+      if(binding){track(binding.session);track(binding.eventSource);track(binding.session?.projections?.faceOf?.('goal'));}
     }
-    const lifecycle=binding?.session.getSnapshot();const events=binding?.eventSource.getSnapshot();
+    const lifecycle=binding?.session?.getSnapshot?.();const events=binding?.eventSource?.getSnapshot?.();
     if(events&&events.revision!==lastRevision){
       const change=events.change;
       const entries=lastRevision===undefined||change?.kind==='replace'?events.entries:change?.kind==='append'?change.entries:change?.kind==='settle-assistant'&&change.entry?[change.entry]:[];
@@ -38,8 +43,9 @@ function makeMood(ctx){
     const mood=moodFromFacts({pending,goalPhase,running:lifecycle?.running,openError:lifecycle?.openError,lastError:lifecycle?.lastAgentError,lastEvent,latestTurnEnd});
     if(snapshot.id!==id||snapshot.mood!==mood){snapshot={id,mood};for(const listener of listeners)listener();}
   };
-  const off=[ctx.sessions.list.subscribe(publish),ctx.uiSession.sessionStatus.subscribe(publish)];publish();
-  return {getSnapshot:()=>snapshot,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);},dispose:()=>{off.forEach(fn=>fn());offBinding.forEach(fn=>fn());listeners.clear();}};
+  const off=[];for(const source of [ctx.sessions?.list,ctx.uiSession?.sessionStatus]){try{const stop=source?.subscribe?.(publish);if(typeof stop==='function')off.push(stop);}catch{}}
+  publish();
+  return {getSnapshot:()=>snapshot,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);},dispose:()=>{for(const fn of off){try{fn();}catch{}}release();listeners.clear();}};
 }
 
 function GameButton({icon,label,onClick,disabled=false,...props}){
@@ -105,7 +111,13 @@ function Stage({useUI,useMood,useSessions,usePanelInfo,updatePreferences,openPan
   useEffect(()=>{remeasure.current();},[preferences.left,preferences.right,preferences.showPortrait,preferences.persona,mood.expression,panel]);
   useEffect(()=>{
     const sidebar=document.querySelector('[data-neko-sidebar]');if(!sidebar)return;const anchor=document.createElement('div');anchor.dataset.nekoMusicMount='';
-    const place=()=>{if(anchor.isConnected)return;const buttons=[...sidebar.querySelectorAll('button[aria-label]')].filter(button=>/^(新建会话|新建对话|New session|New conversation|New chat)$/i.test(button.getAttribute('aria-label')));const button=buttons.at(-1);if(button){button.after(anchor);setMusicMount(anchor);}};
+    // DSH 0.2.2 builds the sidebar as logo row / new-session row / scroll region / footer.
+    // Appending the player inside the new-session row squeezed that row and covered the
+    // sidebar controls, so mount it as a sibling right after the whole row instead.
+    const place=()=>{if(anchor.isConnected)return;const buttons=[...sidebar.querySelectorAll('button[aria-label]')].filter(button=>/^(新建会话|新建对话|New session|New conversation|New chat)$/i.test(button.getAttribute('aria-label')));const button=buttons.at(-1);if(!button)return;
+      const row=button.closest('[class*="newSessionRow"]')??button.parentElement?.parentElement;
+      if(row&&row.parentElement&&sidebar.contains(row))row.after(anchor);else button.after(anchor);
+      setMusicMount(anchor);};
     place();const observer=new MutationObserver(place);observer.observe(sidebar,{childList:true,subtree:true});return()=>{observer.disconnect();anchor.remove();};
   },[]);
   useLayoutEffect(()=>{
@@ -185,9 +197,9 @@ export async function apply(ctx){
   // Framework names injected `uI` as useUI; no independent React subscriptions.
   ctx.slots.inject('shell.overlay',()=>ctx.slots.register({name:'shell.overlay',id:'nekojishi-stage',order:10,inject:()=>({hooks:{uI:ui,mood},
     updatePreferences:ui.preferences,openPanel:ui.panel,closePanel:()=>ui.panel(null),
-    toggleLeft:()=>ctx.layout.toggleSidebar(),
-    toggleRight:()=>{try{ctx.sidebarRight.toggleExpanded();}catch(error){ui.notice('请先选择工作区或打开一个对话。');console.warn('Resource sidebar is not ready',error);}},
-    openSession:id=>ctx.uiWorkspace.openSession(id),newSession:()=>ctx.uiWorkspace.startSession(),
+    toggleLeft:()=>ctx.layout?.toggleSidebar?.(),
+    toggleRight:()=>{try{ctx.sidebarRight?.toggleExpanded?.();}catch(error){ui.notice('请先选择工作区或打开一个对话。');console.warn('Resource sidebar is not ready',error);}},
+    openSession:id=>ctx.uiWorkspace?.openSession?.(id),newSession:()=>ctx.uiWorkspace?.startSession?.(),
   })},Stage));
   ctx.slots.inject('conversation.input.right',()=>ctx.slots.register({name:'conversation.input.right',id:'nekojishi-controls',order:100,inject:common},NativeActions));
 }
